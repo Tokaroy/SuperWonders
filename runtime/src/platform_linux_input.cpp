@@ -539,6 +539,11 @@ bool handle_event(const SDL_Event& e) {
             return true;
         }
         case SDL_EVENT_MOUSE_MOTION:
+            if (e.motion.xrel != 0.0f || e.motion.yrel != 0.0f) {
+                // Reset idle cursor timer on real movement.
+                extern std::atomic<uint64_t> g_last_mouse_ns;
+                g_last_mouse_ns.store(SDL_GetTicksNS(), std::memory_order_relaxed);
+            }
             if (overlay::wants_mouse() && g_window) {
                 float d = SDL_GetWindowPixelDensity(g_window);
                 overlay::mouse_move(e.motion.x * d, e.motion.y * d);
@@ -552,12 +557,20 @@ bool handle_event(const SDL_Event& e) {
             return true;
         case SDL_EVENT_MOUSE_BUTTON_DOWN:
         case SDL_EVENT_MOUSE_BUTTON_UP:
+            if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
+                extern std::atomic<uint64_t> g_last_mouse_ns;
+                g_last_mouse_ns.store(SDL_GetTicksNS(), std::memory_order_relaxed);
+            }
             if (overlay::wants_mouse()) {
                 int b = e.button.button == SDL_BUTTON_LEFT ? 0 : e.button.button == SDL_BUTTON_RIGHT ? 1 : 2;
                 overlay::mouse_button(b, e.type == SDL_EVENT_MOUSE_BUTTON_DOWN);
             }
             return true;
         case SDL_EVENT_MOUSE_WHEEL:
+            {
+                extern std::atomic<uint64_t> g_last_mouse_ns;
+                g_last_mouse_ns.store(SDL_GetTicksNS(), std::memory_order_relaxed);
+            }
             if (overlay::wants_mouse()) overlay::mouse_wheel(e.wheel.y);
             return true;
         default:
@@ -742,8 +755,11 @@ void sample_input() {
     g_connected = connected;
 }
 
+std::atomic<uint64_t> g_last_mouse_ns{0};
+
 void set_window_focused(bool focused) {
     g_window_focused.store(focused, std::memory_order_relaxed);
+    g_last_mouse_ns.store(SDL_GetTicksNS(), std::memory_order_relaxed);
     std::lock_guard lk(g_settings_lock);
     update_audio_gain(g_settings);
 }
@@ -757,6 +773,16 @@ bool mouse_gyro_capture() {
     return g_mouse_gyro.load(std::memory_order_relaxed) &&
            g_window_focused.load(std::memory_order_relaxed) &&
            !overlay::is_open() && !overlay::wants_mouse();
+}
+
+bool cursor_idle_hidden() {
+    if (!g_window_focused.load(std::memory_order_relaxed) || mouse_gyro_capture()) return false;
+    uint64_t last = g_last_mouse_ns.load(std::memory_order_relaxed);
+    if (last == 0) {
+        g_last_mouse_ns.store(SDL_GetTicksNS(), std::memory_order_relaxed);
+        return false;
+    }
+    return SDL_GetTicksNS() - last >= 3'000'000'000ull;
 }
 
 }  // namespace linux_host

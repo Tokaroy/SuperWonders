@@ -635,6 +635,9 @@ int main() {
             const bool rel_mouse = nx::plat::linux_host::mouse_gyro_capture();
             if (SDL_GetWindowRelativeMouseMode(g_window) != rel_mouse)
                 SDL_SetWindowRelativeMouseMode(g_window, rel_mouse);
+            const bool hide_cursor = !rel_mouse && nx::plat::linux_host::cursor_idle_hidden();
+            if (hide_cursor && SDL_CursorVisible()) SDL_HideCursor();
+            else if (!hide_cursor && !SDL_CursorVisible()) SDL_ShowCursor();
         }
         SDL_Event e;
         while (SDL_PollEvent(&e)) {

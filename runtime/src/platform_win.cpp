@@ -1337,6 +1337,19 @@ static void toggle_fullscreen(HWND h) {
     save_pc_settings();
 }
 
+constexpr UINT_PTR kCursorHideTimerId = 0x5748;
+constexpr uint64_t kCursorIdleHideMs = 3000;
+static std::atomic<uint64_t> g_last_mouse_active_ms{0};
+static std::atomic<bool> g_cursor_idle_hidden{false};
+
+static void mark_cursor_active(HWND h) {
+    g_last_mouse_active_ms.store(GetTickCount64(), std::memory_order_relaxed);
+    if (g_cursor_idle_hidden.exchange(false, std::memory_order_relaxed)) {
+        SetCursor(LoadCursorA(nullptr, IDC_ARROW));
+        PostMessageW(h, WM_SETCURSOR, WPARAM(h), MAKELPARAM(HTCLIENT, WM_MOUSEMOVE));
+    }
+}
+
 static LRESULT CALLBACK wndproc(HWND h, UINT msg, WPARAM w, LPARAM l) {
     if (msg == kOverlayApplyMessage) {
         std::unique_ptr<OverlayApply> a(reinterpret_cast<OverlayApply*>(l));
@@ -1348,7 +1361,30 @@ static LRESULT CALLBACK wndproc(HWND h, UINT msg, WPARAM w, LPARAM l) {
     const bool mouse_gyro_active = g_mouse_gyro.load(std::memory_order_relaxed) &&
                                    g_window_focused.load(std::memory_order_relaxed) &&
                                    !overlay::is_open() && !overlay::wants_mouse() && !pc_menu_open();
-    if (msg == WM_SETCURSOR && LOWORD(l) == HTCLIENT && mouse_gyro_active) {
+    if (msg == WM_MOUSEMOVE) {
+        static int s_idle_mx = INT_MIN, s_idle_my = INT_MIN;
+        const int mx = GET_X_LPARAM(l), my = GET_Y_LPARAM(l);
+        if (mx != s_idle_mx || my != s_idle_my) {
+            s_idle_mx = mx, s_idle_my = my;
+            mark_cursor_active(h);
+        }
+    } else if (msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN || msg == WM_MBUTTONDOWN || msg == WM_MOUSEWHEEL) {
+        mark_cursor_active(h);
+    } else if (msg == WM_TIMER && w == kCursorHideTimerId) {
+        if (g_window_focused.load(std::memory_order_relaxed) && !mouse_gyro_active &&
+            !g_cursor_idle_hidden.load(std::memory_order_relaxed) &&
+            GetTickCount64() - g_last_mouse_active_ms.load(std::memory_order_relaxed) >= kCursorIdleHideMs) {
+            POINT pt{};
+            RECT cr{};
+            if (GetCursorPos(&pt) && ScreenToClient(h, &pt) && GetClientRect(h, &cr) && PtInRect(&cr, pt)) {
+                g_cursor_idle_hidden.store(true, std::memory_order_relaxed);
+                SetCursor(nullptr);
+            }
+        }
+        return 0;
+    }
+    if (msg == WM_SETCURSOR && LOWORD(l) == HTCLIENT &&
+        (mouse_gyro_active || g_cursor_idle_hidden.load(std::memory_order_relaxed))) {
         SetCursor(nullptr);
         return TRUE;
     }
@@ -1428,10 +1464,14 @@ static LRESULT CALLBACK wndproc(HWND h, UINT msg, WPARAM w, LPARAM l) {
     switch (msg) {
         case WM_ACTIVATEAPP:
             g_window_focused.store(w != FALSE, std::memory_order_relaxed);
+            g_last_mouse_active_ms.store(GetTickCount64(), std::memory_order_relaxed);
+            g_cursor_idle_hidden.store(false, std::memory_order_relaxed);
             set_game_volume();
             break;
         case WM_ACTIVATE:
             g_window_focused.store(LOWORD(w) != WA_INACTIVE, std::memory_order_relaxed);
+            g_last_mouse_active_ms.store(GetTickCount64(), std::memory_order_relaxed);
+            g_cursor_idle_hidden.store(false, std::memory_order_relaxed);
             set_game_volume();
             break;
         case WM_MOVE:
@@ -1575,6 +1615,8 @@ static void window_thread(std::atomic<bool>* ready) {
     metrics_init(g_window);
     apply_metrics_settings(g_pc_settings);
     if (!headless()) SetForegroundWindow(g_window);
+    g_last_mouse_active_ms.store(GetTickCount64(), std::memory_order_relaxed);
+    SetTimer(g_window, kCursorHideTimerId, 250, nullptr);
     *ready = true;
     MSG m;
     while (GetMessageW(&m, nullptr, 0, 0) > 0) {
