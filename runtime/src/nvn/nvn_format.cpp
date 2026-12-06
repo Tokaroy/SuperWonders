@@ -84,11 +84,16 @@ bool g_astc_bc3 = false;
 // NX_ASTC_DECODE=linear|srgb decodes only that half on a GPU that has ASTC (bisecting).
 void set_astc_native(bool native, bool bc_supported) {
     g_astc_native = native;
-    const char* low_vram = std::getenv("NX_LOW_VRAM_PROFILE");
-    g_astc_bc3 = !native && bc_supported && low_vram && low_vram[0] == '1';
-    if (g_astc_bc3) log("nvn/vk: Low VRAM profile: ASTC will be transcoded to BC3 (textureCompressionBC available)");
-    else if (low_vram && low_vram[0] == '1' && !native && !bc_supported)
-        log("nvn/vk: Low VRAM profile requested but BC texture compression is unavailable; using RGBA8 ASTC fallback");
+    const char* low_vram_profile = std::getenv("NX_LOW_VRAM_PROFILE");
+    const char* low_vram = std::getenv("NX_LOW_VRAM");
+    const char* astc_bc3 = std::getenv("NX_ASTC_BC3");
+    const bool want_bc3 = (low_vram_profile && low_vram_profile[0] == '1') ||
+                          (low_vram && low_vram[0] == '1') ||
+                          (astc_bc3 && astc_bc3[0] == '1');
+    g_astc_bc3 = !native && bc_supported && want_bc3;
+    if (g_astc_bc3) log("nvn/vk: ASTC will be transcoded to BC3 (textureCompressionBC available)");
+    else if (want_bc3 && !native && !bc_supported)
+        log("nvn/vk: ASTC->BC3 requested but BC texture compression is unavailable; using RGBA8 ASTC fallback");
     if (const char* e = std::getenv("NX_ASTC_DECODE"); e && native) {
         g_astc_decode = std::strcmp(e, "linear") == 0 ? 1u : std::strcmp(e, "srgb") == 0 ? 2u : 3u;
         g_astc_native = false;
