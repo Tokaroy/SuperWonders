@@ -2365,6 +2365,146 @@ void low_vram_warning_dialog(float w, float h, float k) {
     ImGui::PopStyleVar(3);
 }
 
+void astc_bc3_notice_dialog(float w, float h, float k) {
+    struct AstcBc3Text {
+        const char* title;
+        const char* body;
+        const char* disable;
+        const char* ok;
+    };
+    static constexpr AstcBc3Text kAstcBc3Text[13] = {
+        {"ASTC to BC3 Compression Enabled",
+         "ASTC to BC3 GPU texture compression has been enabled by default on your integrated GPU. This reduces texture "
+         "memory bandwidth by 4x to improve performance on integrated graphics and handhelds (such as Steam Deck), with "
+         "a minor trade-off in texture quality.",
+         "Disable", "OK"},
+        {"Compressione ASTC -> BC3 attivata",
+         "La compressione texture GPU ASTC -> BC3 e stata attivata di default sulla tua GPU integrata. Riduce di 4x la "
+         "banda di memoria delle texture per migliorare le prestazioni su iGPU e handheld (come Steam Deck), con un "
+         "piccolo compromesso sulla qualita delle texture.",
+         "Disattiva", "OK"},
+        {"ASTC-zu-BC3-Komprimierung aktiviert",
+         "Die GPU-Texturkomprimierung von ASTC zu BC3 wurde auf deiner integrierten GPU standardmassig aktiviert. Dies "
+         "reduziert die Texturspeicher-Bandbreite um das 4-Fache und verbessert die Leistung auf iGPUs und Handhelds "
+         "(wie dem Steam Deck), bei geringem Qualitatsverlust der Texturen.",
+         "Deaktivieren", "OK"},
+        {"Compression ASTC vers BC3 activee",
+         "La compression GPU des textures ASTC vers BC3 a ete activee par defaut sur votre GPU integre. Cela reduit "
+         "la bande passante memoire des textures par 4 afin d'ameliorer les performances sur iGPU et consoles "
+         "portables (comme le Steam Deck), au prix d'une legere baisse de qualite.",
+         "Desactiver", "OK"},
+        {"Compresion ASTC a BC3 activada",
+         "La compresion GPU de texturas ASTC a BC3 se ha activado por defecto en tu GPU integrada. Esto reduce 4x el "
+         "ancho de banda de memoria de texturas para mejorar el rendimiento en iGPU y portatiles (como Steam Deck), "
+         "con una leve perdida de calidad en las texturas.",
+         "Desactivar", "OK"},
+        {"ASTC -> BC3 압축 사용 중",
+         "iGPU에서 ASTC -> BC3 GPU 텍스처 압축이 기본으로 활성화되었습니다. 텍스처 메모리 사용량을 4배 줄여 "
+         "iGPU와 Steam Deck 같은 기기의 성능을 높이며, 화면 화질이 조금 낮아질 수 있습니다.",
+         "사용 안 함", "확인"},
+        {"ASTC → BC3 圧縮が有効です",
+         "iGPU では ASTC → BC3 のGPUテクスチャ圧縮が初期設定で有効になっています。テクスチャのメモリ使用量を 4分の1 に"
+         "減らし、iGPU や Steam Deck などの動作を速くします（画質はわずかに低下します）。",
+         "無効にする", "OK"},
+        {"تم تفعيل ضغط ASTC إلى BC3",
+         "تم تفعيل ضغط الخامات ASTC إلى BC3 عبر GPU افتراضياً على معالج الرسومات المدمج. يقلل هذا عرض النطاق "
+         "الترددي لذاكرة الخامات بمقدار 4 أضعاف لتحسين الأداء على البطاقات المدمجة والأجهزة المحمولة (مثل Steam Deck)، "
+         "مع تنازل طفيف في جودة الخامات.",
+         "تعطيل", "موافق"},
+        {"Сжатие ASTC в BC3 включено",
+         "Сжатие текстур ASTC в BC3 на GPU включено по умолчанию для встроенной графики. Это снижает нагрузку на "
+         "пропускную способность памяти текстур в 4 раза и повышает производительность на iGPU и портативных "
+         "устройствах (например, Steam Deck) ценой небольшого снижения качества.",
+         "Отключить", "ОК"},
+        {"ASTC -> BC3 Sikistirmasi Etkin",
+         "Entegre GPU'nuzda ASTC -> BC3 GPU doku sikistirmasi varsayilan olarak etkinlestirildi. Bu, entegre grafikler "
+         "ve el konsollarinda (Steam Deck gibi) performansi artirmak icin doku bellegi bant genisligini 4 kat azaltir; "
+         "doku kalitesinde kucuk bir dusus olabilir.",
+         "Devre Disi Birak", "Tamam"},
+        {"ASTC-naar-BC3-compressie ingeschakeld",
+         "ASTC-naar-BC3 GPU-textuurcompressie is standaard ingeschakeld op je geintegreerde GPU. Dit verlaagt de "
+         "geheugenbandbreedte voor texturen met 4x om de prestaties op iGPU's en handhelds (zoals Steam Deck) te "
+         "verbeteren, met een klein kwaliteitsverlies.",
+         "Uitschakelen", "OK"},
+        {"已启用 ASTC 转 BC3 压缩",
+         "已为 iGPU 默认开启 ASTC 转 BC3 GPU 纹理压缩。这可将纹理内存使用减少至 1/4，从而提升 iGPU 与 "
+         "Steam Deck 等设备的性能，仅会对画面效果有少许变化。",
+         "禁用", "确定"},
+        {"已啟用 ASTC 轉 BC3 壓縮",
+         "已為 iGPU 預設開啟 ASTC 轉 BC3 GPU 材質壓縮。這可將材質記憶體使用量減少為 1/4，以提升 iGPU 與 "
+         "Steam Deck 等裝置的效能，僅會對畫面效果有少許變化。",
+         "停用", "確定"},
+    };
+
+    const fs::path seen_marker = u8(plat::data_root()) / "astc_bc3_notice_seen";
+    const fs::path disabled_marker = u8(plat::data_root()) / "astc_bc3_disabled";
+    static bool opened_once = false;
+    if (!opened_once && nvn::astc_bc3_auto_enabled() && !file(seen_marker) && !file(disabled_marker) &&
+        !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId)) {
+        ImGui::OpenPopup("##astc_bc3_notice");
+        opened_once = true;
+    }
+
+    const int lang = std::clamp(overlay::menu_language(), 0, 12);
+    const AstcBc3Text& t = kAstcBc3Text[lang];
+    const ui::Theme& th = ui::theme();
+    ImGui::SetNextWindowPos({w * 0.5f, h * 0.5f}, ImGuiCond_Appearing, {0.5f, 0.5f});
+    ImGui::SetNextWindowSize({std::min(w * 0.85f, 660 * k), 0}, ImGuiCond_Always);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {28 * k, 24 * k});
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 14 * k);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 8 * k);
+    ImGui::PushStyleColor(ImGuiCol_PopupBg, ImGui::ColorConvertU32ToFloat4(th.card));
+    ImGui::PushStyleColor(ImGuiCol_Border, ImGui::ColorConvertU32ToFloat4(th.accent));
+    const bool open = ImGui::BeginPopupModal(
+        "##astc_bc3_notice", nullptr,
+        ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
+    if (open) {
+        auto write_marker = [](const fs::path& path) {
+            if (FILE* f = plat::fopen_utf8(str(path), "wb")) {
+                std::fwrite("1\n", 1, 2, f);
+                std::fclose(f);
+            }
+        };
+        ImGui::PushFont(ui::title());
+        ImGui::SetWindowFontScale(0.62f);
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(th.accent));
+        ImGui::TextUnformatted(t.title);
+        ImGui::PopStyleColor();
+        ImGui::SetWindowFontScale(1.0f);
+        ImGui::PopFont();
+        ImGui::Dummy({0, 8 * k});
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(th.text));
+        ImGui::PushTextWrapPos(ImGui::GetWindowWidth() - 28 * k);
+        ImGui::TextUnformatted(t.body);
+        ImGui::PopTextWrapPos();
+        ImGui::PopStyleColor();
+        ImGui::Dummy({0, 18 * k});
+
+        ImGui::PushStyleColor(ImGuiCol_Button, ImGui::ColorConvertU32ToFloat4(th.panel));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImGui::ColorConvertU32ToFloat4(th.card));
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImGui::ColorConvertU32ToFloat4(th.panel));
+        if (ImGui::Button(t.disable, {0, 44 * k})) {
+            nvn::set_astc_bc3_enabled(false);
+            write_marker(disabled_marker);
+            write_marker(seen_marker);
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::PopStyleColor(3);
+        ImGui::SameLine(0, 12 * k);
+        ImGui::PushStyleColor(ImGuiCol_Button, ImGui::ColorConvertU32ToFloat4(th.accent));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImGui::ColorConvertU32ToFloat4(th.accent2));
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImGui::ColorConvertU32ToFloat4(th.accent));
+        if (ImGui::Button(t.ok, {0, 44 * k})) {
+            write_marker(seen_marker);
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::PopStyleColor(3);
+        ImGui::EndPopup();
+    }
+    ImGui::PopStyleColor(2);
+    ImGui::PopStyleVar(3);
+}
+
 struct LangWarningText {
     const char* title;
     const char* body_fmt;
@@ -2697,6 +2837,7 @@ void screen(float w, float h) {
     const ui::Hint hints[] = {{"A", lt(LtSelect)}, {"B", lt(LtBack)}, {"L", ""}, {"R", lt(LtPages)}, {"+", lt(LtPlayHint)}};
     ui::hints(dl, w * 0.5f, h - margin * 0.7f, 34 * k, hints, 5);
     low_vram_warning_dialog(w, h, k);
+    astc_bc3_notice_dialog(w, h, k);
     draw_whats_new_dialog(w, h, k);
     unsupported_language_warning_dialog(w, h, k);
     ImGui::End();
