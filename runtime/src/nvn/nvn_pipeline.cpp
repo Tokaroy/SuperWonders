@@ -532,18 +532,20 @@ const ProgramLayout& program_layout(const std::vector<const ShaderInfo*>& stages
             vb.stageFlags |= stage_bit(s->stage);
         }
     ProgramLayout pl;
-    // On by default on Android only (NX_DYNAMIC_UBO=0/1 overrides): on macOS (MoltenVK) every frame came out black
-    // and the GPU hung a few thousand frames in (2026-10-01), and on NVIDIA RTX 50-series (Blackwell) dynamic UBOs
-    // trigger a deterministic GPU hang / TDR during Bowser's intro explosion cutscene (vfjoo888/SuperWonders#160).
+    // On by default on Android, AMD, and Intel (NX_DYNAMIC_UBO=0/1 overrides): on macOS (MoltenVK) every frame came
+    // out black and the GPU hung a few thousand frames in (2026-10-01), and on NVIDIA RTX 50-series (Blackwell)
+    // dynamic UBOs trigger a deterministic GPU hang / TDR during Bowser's intro explosion cutscene (#160).
     static const uint32_t max_dynamic = [] {
         const char* e = std::getenv("NX_DYNAMIC_UBO");
-#if defined(__ANDROID__)
         if (e && e[0] == '0') return 0u;
-#else
-        if (!e || e[0] != '1') return 0u;
-#endif
         VkPhysicalDeviceProperties p{};
         p_vkGetPhysicalDeviceProperties(vk_physical(), &p);
+        const bool explicit_on = e && e[0] == '1';
+#if defined(__APPLE__)
+        if (!explicit_on) return 0u;
+#elif !defined(__ANDROID__)
+        if (!explicit_on && p.vendorID == 0x10de) return 0u;
+#endif
         log("nvn/vk: uniform buffers bound with dynamic offsets (up to %u per layout)",
             p.limits.maxDescriptorSetUniformBuffersDynamic);
         return p.limits.maxDescriptorSetUniformBuffersDynamic;
@@ -578,10 +580,23 @@ const ProgramLayout& program_layout(const std::vector<const ShaderInfo*>& stages
 bool gpl_dynamic_state() {
     static const bool on = [] {
         const char* e = std::getenv("NX_GPL_DYNAMIC");
-        const bool v = vk_gpl() && !(e && e[0] == '0');
-        if (vk_gpl())
-            log("nvn/vk: GPL: cull, front face, depth bias enable, depth and stencil tests %s",
-                v ? "dynamic" : "static (NX_GPL_DYNAMIC=0)");
+        if (e && e[0] == '0') {
+            log("nvn/vk: dynamic raster/depth/stencil state off (NX_GPL_DYNAMIC=0)");
+            return false;
+        }
+        const bool has_fns = p_vkCmdSetCullMode && p_vkCmdSetFrontFace && p_vkCmdSetDepthBiasEnable &&
+                             p_vkCmdSetDepthTestEnable && p_vkCmdSetDepthWriteEnable && p_vkCmdSetDepthCompareOp &&
+                             p_vkCmdSetStencilTestEnable && p_vkCmdSetStencilOp;
+        VkPhysicalDeviceProperties props{};
+        if (vk_physical()) p_vkGetPhysicalDeviceProperties(vk_physical(), &props);
+        const bool vk13 = props.apiVersion >= VK_API_VERSION_1_3;
+#if defined(__APPLE__)
+        const bool v = vk_gpl() && has_fns;
+#else
+        const bool v = (vk_gpl() || vk13) && has_fns;
+#endif
+        log("nvn/vk: dynamic raster/depth/stencil state %s (gpl=%u, vk13=%u)", v ? "on" : "off",
+            vk_gpl() ? 1u : 0u, vk13 ? 1u : 0u);
         return v;
     }();
     return on;
