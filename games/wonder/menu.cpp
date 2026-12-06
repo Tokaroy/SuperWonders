@@ -84,8 +84,14 @@ constexpr auto kHold = std::chrono::milliseconds(400);
 // The title takes any button as "start": while the configured quit button is held, the game's update is held back (the
 // title keeps waiting), so a hold can quit; let go sooner and the update runs, and the title starts as it always did.
 void wait_press_key_in_title(CPU& c) {
+    static constexpr uint64_t kControlToNpadBit[16] = {
+        plat::kA,      plat::kB,      plat::kX,      plat::kY,
+        plat::kL,      plat::kR,      plat::kZL,     plat::kZR,
+        plat::kPlus,   plat::kMinus,  plat::kStickL, plat::kStickR,
+        plat::kLeft,   plat::kUp,     plat::kRight,  plat::kDown,
+    };
     const int btn = std::clamp(overlay::title_quit_button(), 0, int(overlay::kControlCount) - 1);
-    const uint64_t quit_bit = 1ull << unsigned(btn);
+    const uint64_t quit_bit = kControlToNpadBit[btn];
     static int logged_btn = -1;
     if (logged_btn != btn) {
         log("menu: the title screen is up (hold pad action %d to quit)", btn);
