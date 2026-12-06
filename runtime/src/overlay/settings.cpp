@@ -50,7 +50,7 @@ bool load_settings(const std::string& path, Settings& s) {
         else if (std::sscanf(l, "monitor=%d", &v) == 1) s.monitor = std::max(0, v);
         else if (std::sscanf(l, "internal_resolution=%d", &v) == 1) s.internal_resolution = std::clamp(v, 0, 9);
         else if (std::sscanf(l, "volume=%d", &v) == 1) s.volume = std::clamp(v, 0, 200);
-        else if (std::sscanf(l, "audio_mode=%d", &v) == 1) s.audio_mode = std::clamp(v, 0, 2);
+        else if (std::sscanf(l, "audio_mode=%d", &v) == 1) s.audio_mode = (v == 1) ? 1 : 0;
         else if (std::sscanf(l, "stereo_separation=%d", &v) == 1) s.stereo_separation = std::clamp(v, 0, 100);
         else if (std::sscanf(l, "muted=%d", &v) == 1) s.muted = v != 0;
         else if (std::sscanf(l, "mute_in_background=%d", &v) == 1) s.mute_in_background = v != 0;

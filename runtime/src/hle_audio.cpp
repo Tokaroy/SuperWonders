@@ -62,13 +62,7 @@ std::atomic<int> g_device_channels{2};
 
 bool device_open() {
     static const bool ok = [] {
-        const int want = g_audio_mode.load(std::memory_order_relaxed) == 2 ? 6 : 2;
-        if (plat::audio_open(device_done, want)) {
-            g_device_channels.store(want, std::memory_order_relaxed);
-            return true;
-        }
-        if (want == 6 && plat::audio_open(device_done, 2)) {
-            log("audio: 5.1 surround device unavailable, falling back to 2-channel stereo");
+        if (plat::audio_open(device_done, 2)) {
             g_device_channels.store(2, std::memory_order_relaxed);
             return true;
         }
