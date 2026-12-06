@@ -66,6 +66,7 @@ struct PresentRect {
 PresentRect fit_present_rect(uint32_t src_w, uint32_t src_h, VkExtent2D dst);
 void clear_image_black(VkCommandBuffer cb, GpuImage& dst);
 void set_fsr(bool on, float sharpness_stops);
+void set_upscaler(int mode, float sharpness_stops);  // 0 Bilinear, 1 FSR 1, 2 Mitchell-Netravali
 bool fsr_active();
 // Upscales `src` into swapchain image `dst` (left in TRANSFER_DST_OPTIMAL) when FSR is on and `src` is smaller than
 // the fitted destination rectangle inside `extent`; false otherwise (the caller blits).

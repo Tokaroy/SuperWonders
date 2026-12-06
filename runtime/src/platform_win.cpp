@@ -983,7 +983,7 @@ static void apply_loaded_pc_settings(const PcMenuState& state) {
     g_ignore_pad_in_background.store(state.ignore_pad_in_background, std::memory_order_relaxed);
     set_memory_limit_gb(state.memory_limit_gb);
     _putenv_s("NX_LOW_VRAM_PROFILE", state.low_vram_profile ? "1" : "0");
-    nx::nvn::set_fsr(state.upscaler == 1, float(state.fsr_sharpness) / 100.0f);
+    nx::nvn::set_upscaler(state.upscaler, float(state.fsr_sharpness) / 100.0f);
     nx::nvn::set_aa_mode(state.antialiasing);
     nx::nvn::set_anisotropy(state.anisotropy);
     nx::nvn::set_shadow_scale(state.shadow_scale);
@@ -1261,7 +1261,7 @@ static void apply_pc_menu(const PcMenuState& state, bool persist) {
     apply_metrics_settings(g_pc_settings);
     set_memory_limit_gb(g_pc_settings.memory_limit_gb);
     _putenv_s("NX_LOW_VRAM_PROFILE", g_pc_settings.low_vram_profile ? "1" : "0");
-    nx::nvn::set_fsr(g_pc_settings.upscaler == 1, float(g_pc_settings.fsr_sharpness) / 100.0f);
+    nx::nvn::set_upscaler(g_pc_settings.upscaler, float(g_pc_settings.fsr_sharpness) / 100.0f);
     nx::nvn::set_aa_mode(g_pc_settings.antialiasing);
     nx::nvn::set_anisotropy(g_pc_settings.anisotropy);
     nx::nvn::set_shadow_scale(g_pc_settings.shadow_scale);
