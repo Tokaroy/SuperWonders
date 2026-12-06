@@ -1003,7 +1003,8 @@ static void apply_loaded_pc_settings(const PcMenuState& state) {
 }
 
 static void load_pc_settings() {
-    parse_pc_settings_file(nx_u8path(data_root()) / "pc-settings.ini", g_pc_settings);
+    const auto ini = nx_u8path(data_root()) / "pc-settings.ini";
+    if (!parse_pc_settings_file(ini, g_pc_settings)) write_pc_settings_file(ini, g_pc_settings);
     apply_aspect_env(g_pc_settings);
     record_latest_pc_settings(g_pc_settings);
     apply_loaded_pc_settings(g_pc_settings);

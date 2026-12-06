@@ -432,6 +432,7 @@ void load_player_settings() {
     for (size_t a = 0; a < overlay::kControlCount; ++a)
         s.keyboard_bindings[a] = keys[a], s.controller_bindings[a] = overlay::default_controller_binding(a, s.controller_preset);
     bool found = overlay::load_settings(settings_path(), s);
+    if (!found) overlay::save_settings(settings_path(), s);
     apply_aspect_env(s, false);
     if (const char* e = std::getenv("NX_MEM_LIMIT_GB"); e && std::atof(e) > 0) s.memory_limit_gb = std::atoi(e);
     apply_settings(s, false);
