@@ -410,6 +410,42 @@ void vertex_read_barrier(VkCommandBuffer cb, const ShaderInfo* vs) {
     g_vertex_pending = false, g_vertex_barriers++, g_vertex_visible_at = g_pass_serial;
 }
 
+// Pause menu stops submitting the 3D scene 2 frames before CmnBlurBG (fs 79313c30) captures the framebuffer;
+// keep the last 3D scene output (fs 255093ce) so the pause blur still has the level behind it.
+static GpuImage g_saved_scene;
+static uint64_t g_last_scene_frame = 0;
+
+static bool ensure_saved_scene(uint32_t w, uint32_t h, VkFormat fmt) {
+    if (g_saved_scene.image && g_saved_scene.width == w && g_saved_scene.height == h && g_saved_scene.format == fmt)
+        return true;
+    VkDevice d = vk_device();
+    if (g_saved_scene.image) {
+        p_vkDeviceWaitIdle(d);
+        p_vkDestroyImage(d, g_saved_scene.image, nullptr);
+        p_vkFreeMemory(d, g_saved_scene.memory, nullptr);
+        g_saved_scene = GpuImage{};
+    }
+    VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+    ci.imageType = VK_IMAGE_TYPE_2D;
+    ci.format = fmt;
+    ci.extent = {w, h, 1};
+    ci.mipLevels = ci.arrayLayers = 1;
+    ci.samples = VK_SAMPLE_COUNT_1_BIT;
+    ci.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    if (p_vkCreateImage(d, &ci, nullptr, &g_saved_scene.image) != VK_SUCCESS) return false;
+    VkMemoryRequirements req{};
+    p_vkGetImageMemoryRequirements(d, g_saved_scene.image, &req);
+    VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+    ai.allocationSize = req.size;
+    ai.memoryTypeIndex = memory_type(req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    if (p_vkAllocateMemory(d, &ai, nullptr, &g_saved_scene.memory) != VK_SUCCESS) return false;
+    p_vkBindImageMemory(d, g_saved_scene.image, g_saved_scene.memory, 0);
+    g_saved_scene.format = fmt;
+    g_saved_scene.width = w;
+    g_saved_scene.height = h;
+    return true;
+}
+
 bool draw(VkCommandBuffer cb, const Targets& t, uint32_t mode, bool indexed, const Cmd& c) {
     cpu_profile::Scope cpu_phase(cpu_profile::Draw);
     struct AspectFlags {
@@ -477,6 +513,27 @@ bool draw(VkCommandBuffer cb, const Targets& t, uint32_t mode, bool indexed, con
     }
     // Textures first: an upload or a layout change cannot happen inside the render pass.
     uint32_t gathered = gather_textures(*shaders);
+    if (fs && fs->hash.rfind("79313c30", 0) == 0 && g_saved_scene.image &&
+        g_last_scene_frame != g_frame.load() && g_frame.load() - g_last_scene_frame <= 10 &&
+        !g_textures.resolved.empty()) {
+        GpuImage* src0 = g_textures.resolved[0].image ? g_textures.resolved[0].image
+                                                     : image_of(g_textures.resolved[0].texture);
+        if (src0 && src0->image && src0->width == g_saved_scene.width && src0->height == g_saved_scene.height) {
+            draw_end_rendering(cb, 6);
+            transition(cb, g_saved_scene, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+            transition(cb, *src0, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+            VkImageBlit b{};
+            b.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+            b.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+            b.srcOffsets[0] = {0, 0, 0};
+            b.srcOffsets[1] = {int32_t(g_saved_scene.width), int32_t(g_saved_scene.height), 1};
+            b.dstOffsets[0] = {0, 0, 0};
+            b.dstOffsets[1] = {int32_t(src0->width), int32_t(src0->height), 1};
+            p_vkCmdBlitImage(cb, g_saved_scene.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, src0->image,
+                             VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &b, VK_FILTER_LINEAR);
+            transition(cb, *src0, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        }
+    }
     // A pass that neither tests nor writes depth but keeps its depth image bound while sampling that same image (the
     // world map's depth-to-colour linearization, fs 0aa56d1b): on Metal the image is then attached and read in one
     // encoder, which is undefined, and the copy came out 0 everywhere; the composite then took the player for
@@ -1204,6 +1261,24 @@ bool draw(VkCommandBuffer cb, const Targets& t, uint32_t mode, bool indexed, con
                       ((fs && snap_fs.find(fs->hash) != std::string::npos) ||
                        snap_fs.find(vs->hash) != std::string::npos) &&
                       ++snap_count;  // the vertex shader's hash matches too
+    if (fs && fs->hash.rfind("255093ce", 0) == 0 && t.color_count && t.colors[0]) {
+        if (GpuImage* dst = image_of(t.colors[0]); dst && dst->image && dst->logical_width == 1920 &&
+                                                   dst->logical_height == 1080 &&
+                                                   ensure_saved_scene(dst->width, dst->height, dst->format)) {
+            draw_end_rendering(cb, 6);
+            VkImageLayout old = dst->layout;
+            transition(cb, *dst, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+            transition(cb, g_saved_scene, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+            VkImageCopy r{};
+            r.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+            r.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+            r.extent = {dst->width, dst->height, 1};
+            p_vkCmdCopyImage(cb, dst->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, g_saved_scene.image,
+                             VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &r);
+            if (old != VK_IMAGE_LAYOUT_UNDEFINED) transition(cb, *dst, old);
+            g_last_scene_frame = g_frame.load();
+        }
+    }
     if ((snap_by_fs || snap_follow(t, vs, fs, g_textures.handles) || debug_snap_wanted(g_stats.done)) && t.color_count && t.colors[0])
         if (GpuImage* snap = image_of(t.colors[0])) draw_end_rendering(cb, 6), debug_snapshot(cb, *snap, g_stats.done);
     // NX_DUMP_ON_TARGET=<hex NVNtexture*>: every NX_DUMP_FRAMES-th draw into it asks for NX_DUMP_TEXTURES to be read
