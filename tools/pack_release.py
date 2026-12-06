@@ -307,7 +307,8 @@ def recomplauncher_json(version):
         _rl_choice("frame_cap", "Frame rate cap", "frame_cap",
                    [(f"{fps} FPS", str(fps)) for fps in (30, 60, 90, 120, 144, 240)],
                    "60", help="Higher caps require a display and PC that can sustain them."),
-        _rl_choice("upscaler", "Upscaling", "upscaler", [("Bilinear", "0"), ("FSR 1", "1")], "1"),
+        _rl_choice("upscaler", "Upscaling", "upscaler",
+                   [("Bilinear", "0"), ("FSR 1", "1"), ("Mitchell-Netravali", "2")], "1"),
         _rl_choice("fsr_sharpness", "FSR 1 sharpness", "fsr_sharpness", [
             ("0% (Softest)", "200"), ("50%", "150"), ("100%", "100"),
             ("150%", "50"), ("175% (Default)", "25"), ("200% (Sharpest)", "0"),
@@ -328,8 +329,8 @@ def recomplauncher_json(version):
         _rl_toggle("mute_in_background", "Mute in background", "mute_in_background", "0", group="Audio",
                    help="Automatically mutes game audio when the window loses focus."),
         _rl_choice("audio_mode", "Audio output", "audio_mode", [
-            ("Stereo", "0"), ("Mono", "1"), ("5.1 Surround (PCM)", "2"),
-        ], "0", group="Audio", help="5.1 PCM Surround requires restarting the game."),
+            ("Stereo", "0"), ("Mono", "1"),
+        ], "0", group="Audio"),
         _rl_slider("stereo_separation", "Stereo separation", "stereo_separation", 0, 100, 5, "100",
                    group="Audio", when={"audio_mode": "0"},
                    help="Controls how wide sound effects are panned between left and right speakers."),
