@@ -240,11 +240,13 @@ void set_aa_mode(int mode) {
     g_mode.store(mode, std::memory_order_relaxed);
 }
 
-GpuImage* fxaa_record(VkCommandBuffer cb, GpuImage& src) {
+GpuImage* fxaa_record_impl(VkCommandBuffer cb, GpuImage& src, bool allow_11f) {
     const int mode = forced_mode() >= 0 ? forced_mode() : g_mode.load(std::memory_order_relaxed);
     if (mode == 0) return nullptr;
-    // RGBA8 sources only (the game's final image); sRGB ones are left alone rather than filtered in the wrong space.
-    if (src.format != VK_FORMAT_R8G8B8A8_UNORM && src.format != VK_FORMAT_B8G8R8A8_UNORM) return nullptr;
+    // RGBA8 sources only at present; 3D tone-map pass may output B10G11R11_UFLOAT.
+    const bool rgba8 = src.format == VK_FORMAT_R8G8B8A8_UNORM || src.format == VK_FORMAT_B8G8R8A8_UNORM;
+    if (!rgba8 && !(allow_11f && src.format == VK_FORMAT_B10G11R11_UFLOAT_PACK32)) return nullptr;
+    if (!src.view) return nullptr;
     const bool smaa = mode == 2;
     if (!init() || !ensure_output(src.width, src.height, smaa)) return nullptr;
 
@@ -297,12 +299,50 @@ GpuImage* fxaa_record(VkCommandBuffer cb, GpuImage& src) {
     // Read next by FSR (sampled) or the blit (transfer): the transition there orders it.
     g_out.logical_width = src.logical_width, g_out.logical_height = src.logical_height;
     g_out.uw = src.uw;
-    static int logged_mode = 0;
-    if (logged_mode != mode) {
-        logged_mode = mode;
-        log("nvn/vk: %s on the presented image (%ux%u)", smaa ? "SMAA" : "FXAA", src.width, src.height);
+    static int logged_key = 0;
+    const int key = mode | (int(allow_11f) << 4);
+    if (logged_key != key) {
+        logged_key = key;
+        log("nvn/vk: %s (%ux%u, 3d=%d)", smaa ? "SMAA" : "FXAA", src.width, src.height, int(allow_11f));
     }
     return &g_out;
+}
+
+static std::atomic<uint64_t> g_3d_aa_frame{0};
+
+GpuImage* fxaa_record(VkCommandBuffer cb, GpuImage& src) {
+    return fxaa_record_impl(cb, src, false);
+}
+
+bool fxaa_apply_3d(VkCommandBuffer cb, GpuImage& dst, uint64_t frame) {
+    VkImageLayout old = dst.layout;
+    GpuImage* out = fxaa_record_impl(cb, dst, true);
+    if (!out) return false;
+    transition(cb, *out, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    transition(cb, dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    if (out->format == dst.format) {
+        VkImageCopy r{};
+        r.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        r.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        r.extent = {dst.width, dst.height, 1};
+        p_vkCmdCopyImage(cb, out->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dst.image,
+                         VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &r);
+    } else {
+        VkImageBlit b{};
+        b.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        b.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        b.srcOffsets[1] = {int32_t(out->width), int32_t(out->height), 1};
+        b.dstOffsets[1] = {int32_t(dst.width), int32_t(dst.height), 1};
+        p_vkCmdBlitImage(cb, out->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dst.image,
+                         VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &b, VK_FILTER_NEAREST);
+    }
+    if (old != VK_IMAGE_LAYOUT_UNDEFINED) transition(cb, dst, old);
+    g_3d_aa_frame.store(frame, std::memory_order_relaxed);
+    return true;
+}
+
+bool fxaa_3d_applied(uint64_t frame) {
+    return g_3d_aa_frame.load(std::memory_order_relaxed) == frame;
 }
 
 void fxaa_release() {

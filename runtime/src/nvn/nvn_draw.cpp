@@ -1263,20 +1263,22 @@ bool draw(VkCommandBuffer cb, const Targets& t, uint32_t mode, bool indexed, con
                       ++snap_count;  // the vertex shader's hash matches too
     if (fs && fs->hash.rfind("255093ce", 0) == 0 && t.color_count && t.colors[0]) {
         if (GpuImage* dst = image_of(t.colors[0]); dst && dst->image && dst->logical_width == 1920 &&
-                                                   dst->logical_height == 1080 &&
-                                                   ensure_saved_scene(dst->width, dst->height, dst->format)) {
+                                                   dst->logical_height == 1080) {
             draw_end_rendering(cb, 6);
-            VkImageLayout old = dst->layout;
-            transition(cb, *dst, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-            transition(cb, g_saved_scene, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-            VkImageCopy r{};
-            r.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-            r.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-            r.extent = {dst->width, dst->height, 1};
-            p_vkCmdCopyImage(cb, dst->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, g_saved_scene.image,
-                             VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &r);
-            if (old != VK_IMAGE_LAYOUT_UNDEFINED) transition(cb, *dst, old);
-            g_last_scene_frame = g_frame.load();
+            fxaa_apply_3d(cb, *dst, g_frame.load(std::memory_order_relaxed));
+            if (ensure_saved_scene(dst->width, dst->height, dst->format)) {
+                VkImageLayout old = dst->layout;
+                transition(cb, *dst, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+                transition(cb, g_saved_scene, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+                VkImageCopy r{};
+                r.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+                r.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+                r.extent = {dst->width, dst->height, 1};
+                p_vkCmdCopyImage(cb, dst->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, g_saved_scene.image,
+                                 VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &r);
+                if (old != VK_IMAGE_LAYOUT_UNDEFINED) transition(cb, *dst, old);
+                g_last_scene_frame = g_frame.load();
+            }
         }
     }
     if ((snap_by_fs || snap_follow(t, vs, fs, g_textures.handles) || debug_snap_wanted(g_stats.done)) && t.color_count && t.colors[0])
