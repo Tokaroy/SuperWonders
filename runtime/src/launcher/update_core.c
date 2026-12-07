@@ -420,9 +420,13 @@ bad:
 
 const UcFile *uc_manifest_find(const UcManifest *m, const char *path) {
     for (int i = 0; i < m->count; i++) {
+#ifdef _WIN32
         const char *a = m->files[i].path, *b = path;
         while (*a && tolower((unsigned char)*a) == tolower((unsigned char)*b)) a++, b++;
         if (!*a && !*b) return &m->files[i];
+#else
+        if (strcmp(m->files[i].path, path) == 0) return &m->files[i];
+#endif
     }
     return NULL;
 }
