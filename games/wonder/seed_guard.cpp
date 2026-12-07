@@ -76,6 +76,7 @@ struct VersionLayout {
     uint64_t player_req_damage_enter;
     uint64_t get_char_ctrl;
     uint64_t player_damage_sel;
+    uint64_t keep_bool_timer_update;
 };
 
 void body_off(CPU& c);
@@ -90,6 +91,7 @@ void player_comp_calc(CPU& c);
 void cluster_trail_update(CPU& c);
 void cluster_pose_update(CPU& c);
 void rail_pos_update(CPU& c);
+void keep_bool_timer_update(CPU& c);
 void apply_cheat_99_lives(CPU& c);
 void apply_cheat_999_flower_coins(CPU& c);
 void lock_rest_mgr_99();
@@ -188,10 +190,19 @@ Hook g_cluster_pose_update = {"ClusterModelDrawComponent::updatePose",
                               {0x6db63bef, 0x6d0133ed, 0x6d022beb, 0x6d0323e9, 0xa9047bfd, 0xa9056ffc, 0xa90667fa, 0xa9075ff8},
                               8,
                               cluster_pose_update};
+// QueryKeepBoolTrueByTimer::update_ (thunk b +4 into update body):
+// resets Output=Input as soon as timer > (float)InTimer, which breaks exact-boundary
+// chaining with IsKeepTrueWhileFrameVFR (e.g. Course014 linked Blewbirds) at non-dyadic
+// or variable frame steps (90/144 FPS, or 240 FPS with any frame-time jitter).
+Hook g_keep_bool_timer_update = {"QueryKeepBoolTrueByTimer::update_",
+                                 {0x14000001, 0xa9be7bfd, 0xf9000bf3, 0x910003fd,
+                                  0xf9401808, 0xaa0003f3, 0x39400108, 0x34000308},
+                                 8,
+                                 keep_bool_timer_update};
 
 constexpr VersionLayout kVersions[] = {
-    {"1.0.0", 0x33326b8, 0x2b7238, 0x4d42f0, 0x16d877c, 0x16d87b4, 0x36427b0, 0x16553ac, 0x153d750, 0x6b7eb4, 0x152dfd4, 0x273868, 0x1868144, 0x1868770, 0x15d6860, 0x3630f00, 0x2f1b44, 0x2f1bb4, 0x3628398, 0x363f0f0, 0x5e2528, 0x49f648, 0x1529330, 0x4700fc, 0x6f114c},
-    {"1.2.1", 0x34bbc88, 0x2dfb70, 0x4d4c28, 0x17fd50c, 0x17fd544, 0x37cf340, 0x177a76c, 0x16629bc, 0x6c55ac, 0x1653344, 0x2885a4, 0x198e0b8, 0x198e6e4, 0x16fb970, 0x37bda98, 0x3383f4, 0x338464, 0x37b4e00, 0x37cbc70, 0x5e23c4, 0x4b3a9c, 0x164df20, 0x462bb4, 0x6f09ec},
+    {"1.0.0", 0x33326b8, 0x2b7238, 0x4d42f0, 0x16d877c, 0x16d87b4, 0x36427b0, 0x16553ac, 0x153d750, 0x6b7eb4, 0x152dfd4, 0x273868, 0x1868144, 0x1868770, 0x15d6860, 0x3630f00, 0x2f1b44, 0x2f1bb4, 0x3628398, 0x363f0f0, 0x5e2528, 0x49f648, 0x1529330, 0x4700fc, 0x6f114c, 0x1726378},
+    {"1.2.1", 0x34bbc88, 0x2dfb70, 0x4d4c28, 0x17fd50c, 0x17fd544, 0x37cf340, 0x177a76c, 0x16629bc, 0x6c55ac, 0x1653344, 0x2885a4, 0x198e0b8, 0x198e6e4, 0x16fb970, 0x37bda98, 0x3383f4, 0x338464, 0x37b4e00, 0x37cbc70, 0x5e23c4, 0x4b3a9c, 0x164df20, 0x462bb4, 0x6f09ec, 0x184b428},
 };
 
 uint64_t g_rigid_body_vtable = 0;
@@ -668,6 +679,40 @@ void rail_pos_update(CPU& c) {
     g_rail_pos_update.game(c);
 }
 
+void keep_bool_timer_update(CPU& c) {
+    const uint64_t node = c.x[0];
+    if (!node) {
+        g_keep_bool_timer_update.game(c);
+        return;
+    }
+    const uint64_t in_bool_ptr = ld<uint64_t>(node + 0x30);
+    const uint64_t in_timer_ptr = ld<uint64_t>(node + 0x38) & ~3ULL;
+    const uint64_t out_bool_ptr = ld<uint64_t>(node + 0x40) & ~3ULL;
+    const uint64_t out_cnt_ptr = ld<uint64_t>(node + 0x48) & ~3ULL;
+    if (!in_bool_ptr || !in_timer_ptr || !out_bool_ptr) {
+        g_keep_bool_timer_update.game(c);
+        return;
+    }
+    const bool active_before = ld<uint8_t>(in_bool_ptr) != 0 || ld<uint8_t>(out_bool_ptr) != 0;
+    const float limit = float(ld<int32_t>(in_timer_ptr));
+    const float timer_before = ld<float>(node + 0x20);
+    const float rate_before = ld<float>(node + 0x28);
+
+    g_keep_bool_timer_update.game(c);
+
+    // Hold Output=1 for the boundary tick where timer crosses from strictly below limit to > limit
+    // (and was reset to 0 by the game's update) so downstream VFR >= Frame checks see the full
+    // InTimer duration before the timer resets normally on the following tick.
+    if (active_before && limit > 0.0f && timer_before > 0.0f && timer_before < limit &&
+        ld<float>(node + 0x20) == 0.0f && ld<float>(node + 0x24) == 0.0f) {
+        st<float>(node + 0x20, limit);
+        st<float>(node + 0x24, timer_before);
+        st<float>(node + 0x28, rate_before);
+        st<uint8_t>(out_bool_ptr, 1u);
+        if (out_cnt_ptr) st<float>(out_cnt_ptr, limit);
+    }
+}
+
 void lock_rest_mgr_99() {
     if (!g_rest_scene_ptr) return;
     const uint64_t p0 = ld<uint64_t>(g_main + g_rest_scene_ptr);
@@ -844,6 +889,8 @@ void seed_guard_init() {
         g_course_frame_mgr = v.course_frame_mgr;
         if (v.rail_pos_update && install(v.rail_pos_update, g_rail_pos_update))
             log("wonder: high-FPS SetRailPosByGlobalCount interpolation fix on (%s)", v.version);
+        if (v.keep_bool_timer_update && install(v.keep_bool_timer_update, g_keep_bool_timer_update))
+            log("wonder: high-FPS QueryKeepBoolTrueByTimer boundary fix on (%s)", v.version);
         g_rest_scene_ptr = v.rest_scene_ptr;
         const LoadedModule* m = module_at(g_main);
         if (m && v.get_player_rest && matches(v.get_player_rest, g_get_player_rest_sig))
