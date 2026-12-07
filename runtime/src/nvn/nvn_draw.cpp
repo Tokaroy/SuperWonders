@@ -418,6 +418,32 @@ void vertex_read_barrier(VkCommandBuffer cb, const ShaderInfo* vs) {
 // keep the last 3D scene output (fs 255093ce) so the pause blur still has the level behind it.
 static GpuImage g_saved_scene;
 static uint64_t g_last_scene_frame = 0;
+static uint64_t g_pause_resume_frame = 0;
+static uint64_t g_cap01_filled_scene_frame = 0;
+
+static bool saved_scene_recent(uint64_t cur_fr) {
+    return g_saved_scene.image && g_last_scene_frame && g_last_scene_frame != cur_fr &&
+           cur_fr - g_last_scene_frame <= 30;
+}
+
+static bool blit_saved_scene(VkCommandBuffer cb, GpuImage& dst) {
+    if (!g_saved_scene.image || !dst.image || dst.width != g_saved_scene.width || dst.height != g_saved_scene.height)
+        return false;
+    draw_end_rendering(cb, 6);
+    transition(cb, g_saved_scene, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    transition(cb, dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    VkImageBlit b{};
+    b.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    b.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    b.srcOffsets[0] = {0, 0, 0};
+    b.srcOffsets[1] = {int32_t(g_saved_scene.width), int32_t(g_saved_scene.height), 1};
+    b.dstOffsets[0] = {0, 0, 0};
+    b.dstOffsets[1] = {int32_t(dst.width), int32_t(dst.height), 1};
+    p_vkCmdBlitImage(cb, g_saved_scene.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dst.image,
+                     VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &b, VK_FILTER_LINEAR);
+    transition(cb, dst, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    return true;
+}
 
 static bool ensure_saved_scene(uint32_t w, uint32_t h, VkFormat fmt) {
     if (g_saved_scene.image && g_saved_scene.width == w && g_saved_scene.height == h && g_saved_scene.format == fmt)
@@ -517,26 +543,11 @@ bool draw(VkCommandBuffer cb, const Targets& t, uint32_t mode, bool indexed, con
     }
     // Textures first: an upload or a layout change cannot happen inside the render pass.
     uint32_t gathered = gather_textures(*shaders);
-    if (fs && fs->hash.rfind("79313c30", 0) == 0 && g_saved_scene.image &&
-        g_last_scene_frame != g_frame.load() && g_frame.load() - g_last_scene_frame <= 10 &&
-        !g_textures.resolved.empty()) {
+    const uint64_t cur_fr = g_frame.load();
+    if (fs && fs->hash.rfind("79313c30", 0) == 0 && saved_scene_recent(cur_fr) && !g_textures.resolved.empty()) {
         GpuImage* src0 = g_textures.resolved[0].image ? g_textures.resolved[0].image
                                                      : image_of(g_textures.resolved[0].texture);
-        if (src0 && src0->image && src0->width == g_saved_scene.width && src0->height == g_saved_scene.height) {
-            draw_end_rendering(cb, 6);
-            transition(cb, g_saved_scene, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-            transition(cb, *src0, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-            VkImageBlit b{};
-            b.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-            b.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-            b.srcOffsets[0] = {0, 0, 0};
-            b.srcOffsets[1] = {int32_t(g_saved_scene.width), int32_t(g_saved_scene.height), 1};
-            b.dstOffsets[0] = {0, 0, 0};
-            b.dstOffsets[1] = {int32_t(src0->width), int32_t(src0->height), 1};
-            p_vkCmdBlitImage(cb, g_saved_scene.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, src0->image,
-                             VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &b, VK_FILTER_LINEAR);
-            transition(cb, *src0, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-        }
+        if (src0) blit_saved_scene(cb, *src0);
     }
     // A pass that neither tests nor writes depth but keeps its depth image bound while sampling that same image (the
     // world map's depth-to-colour linearization, fs 0aa56d1b): on Metal the image is then attached and read in one
@@ -561,6 +572,35 @@ bool draw(VkCommandBuffer cb, const Targets& t, uint32_t mode, bool indexed, con
     }();
     GpuImage* primary_target = tt.color_count && tt.colors[0] ? image_of(tt.colors[0])
                                                              : (tt.depth ? image_of(tt.depth) : nullptr);
+    // CmnBlurBG captures the previous framebuffer twice: N_Cap (blur) and N_Cap01 (unblurred freeze-frame via
+    // cdfde48911909a83/38edabcdcbebb338). Replace fullscreen N_Cap01 captures during pause with g_saved_scene so
+    // neither opening nor closing CmnBlurBG fades through the cleared black framebuffer.
+    if (saved_scene_recent(cur_fr) && vs && vs->hash == "cdfde48911909a83" && fs && fs->hash == "38edabcdcbebb338" &&
+        primary_target && !g_textures.resolved.empty()) {
+        GpuImage* src0 = g_textures.resolved[0].image ? g_textures.resolved[0].image
+                                                     : image_of(g_textures.resolved[0].texture);
+        if (src0 && src0->width == g_saved_scene.width && src0->height == g_saved_scene.height &&
+            blit_saved_scene(cb, *primary_target)) {
+            primary_target->rendered = true;
+            primary_target->rendered_frame = cur_fr + 1;
+            g_cap01_filled_scene_frame = g_last_scene_frame;
+            return false;
+        }
+    }
+    // When 3D rendering resumes (or if CmnBlurBG skips re-capturing N_Cap01), keep N_Cap01 populated from g_saved_scene
+    // during pause and skip stale fullscreen capture draws right after resuming the 3D scene.
+    if (primary_target && primary_target->logical_width == 1920 && primary_target->logical_height == 1080 &&
+        vs && vs->hash == "42ea61385aa6a70c" && fs && fs->hash == "5bbd5392666b3406" && !g_textures.resolved.empty()) {
+        GpuImage* src0 = g_textures.resolved[0].image ? g_textures.resolved[0].image
+                                                     : image_of(g_textures.resolved[0].texture);
+        if (src0 && src0->logical_width == 1920 && src0->logical_height == 1080) {
+            if (saved_scene_recent(cur_fr) && g_cap01_filled_scene_frame != g_last_scene_frame &&
+                blit_saved_scene(cb, *src0))
+                g_cap01_filled_scene_frame = g_last_scene_frame;
+            if (g_pause_resume_frame && cur_fr >= g_pause_resume_frame && cur_fr <= g_pause_resume_frame + 4)
+                return false;
+        }
+    }
     g_uw_wide = primary_target && primary_target->uw;
     const float target_scale = primary_target ? primary_target->render_scale : 1.0f;
     vertex_read_barrier(cb, vs);  // G4
@@ -913,12 +953,26 @@ bool draw(VkCommandBuffer cb, const Targets& t, uint32_t mode, bool indexed, con
             samples_stock_shadow |= sampled && source && sampled->logical_width == 29 &&
                                     sampled->logical_height == 29 && source->format == 0x01;
         }
-        if (samples_wide && vs && fs &&
-            ((vs->hash == "42ea61385aa6a70c" && fs->hash == "5bbd5392666b3406") ||
-             (vs->hash == "1b11e4e08801f8aa" && fs->hash == "5da5be9b589e4a70"))) {
-            const Range& u = g_state.uniforms[0][0];
-            const float* f = u.address && u.size >= 96 ? reinterpret_cast<const float*>(guest_bytes(u.address)) : nullptr;
-            if (f && std::fabs(f[19]) > 100.0f) samples_wide = false;
+        const bool std_ui = vs && fs &&
+                            ((vs->hash == "42ea61385aa6a70c" && fs->hash == "5bbd5392666b3406") ||
+                             (vs->hash == "1b11e4e08801f8aa" && fs->hash == "5da5be9b589e4a70"));
+        const bool blur_grad = vs && fs && vs->hash == "5587b5f73977f07e" && fs->hash == "8d2597627e69be11";
+        if (samples_wide && (std_ui || blur_grad)) {
+            if (std_ui) {
+                const Range& u = g_state.uniforms[0][0];
+                const float* f =
+                    u.address && u.size >= 96 ? reinterpret_cast<const float*>(guest_bytes(u.address)) : nullptr;
+                if (f && std::fabs(f[19]) > 100.0f) samples_wide = false;
+            }
+            if (samples_wide && !g_textures.resolved.empty()) {
+                GpuImage* s0 = g_textures.resolved[0].image ? g_textures.resolved[0].image
+                                                           : image_of(g_textures.resolved[0].texture);
+                if (s0 &&
+                    ((std_ui && vs->hash == "42ea61385aa6a70c" && s0->logical_width == 1920 &&
+                      s0->logical_height == 1080) ||
+                     (blur_grad && s0->logical_width == 480 && s0->logical_height == 270)))
+                    samples_wide = false;
+            }
         }
         if (!samples_wide) {
             key.uw_x = 1.0f / uw_factor();
@@ -1300,7 +1354,10 @@ bool draw(VkCommandBuffer cb, const Targets& t, uint32_t mode, bool indexed, con
                 p_vkCmdCopyImage(cb, dst->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, g_saved_scene.image,
                                  VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &r);
                 if (old != VK_IMAGE_LAYOUT_UNDEFINED) transition(cb, *dst, old);
-                g_last_scene_frame = g_frame.load();
+                const uint64_t cur_frame = g_frame.load();
+                if (g_last_scene_frame && cur_frame > g_last_scene_frame + 10)
+                    g_pause_resume_frame = cur_frame;
+                g_last_scene_frame = cur_frame;
             }
         }
     }
