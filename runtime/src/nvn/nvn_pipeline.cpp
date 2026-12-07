@@ -584,19 +584,31 @@ bool gpl_dynamic_state() {
             log("nvn/vk: dynamic raster/depth/stencil state off (NX_GPL_DYNAMIC=0)");
             return false;
         }
+        const bool forced = e && e[0] == '1';
         const bool has_fns = p_vkCmdSetCullMode && p_vkCmdSetFrontFace && p_vkCmdSetDepthBiasEnable &&
                              p_vkCmdSetDepthTestEnable && p_vkCmdSetDepthWriteEnable && p_vkCmdSetDepthCompareOp &&
                              p_vkCmdSetStencilTestEnable && p_vkCmdSetStencilOp;
         VkPhysicalDeviceProperties props{};
         if (vk_physical()) p_vkGetPhysicalDeviceProperties(vk_physical(), &props);
         const bool vk13 = props.apiVersion >= VK_API_VERSION_1_3;
+        bool radv = false;
+        if (vk_physical() && vk13 && p_vkGetPhysicalDeviceProperties2) {
+            VkPhysicalDeviceDriverProperties pdrv{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES};
+            VkPhysicalDeviceProperties2 p2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &pdrv};
+            p_vkGetPhysicalDeviceProperties2(vk_physical(), &p2);
+            radv = pdrv.driverID == VK_DRIVER_ID_MESA_RADV;
+        }
 #if defined(__APPLE__)
+        (void)forced;
         const bool v = vk_gpl() && has_fns;
 #else
-        const bool v = (vk_gpl() || vk13) && has_fns;
+        // Mesa RADV crashes with SIGSEGV in libvulkan_radeon.so on some GPUs (e.g. navi10 / Mesa 26.3.1)
+        // when Vulkan 1.3 dynamic raster/depth/stencil state is used without GPL (#191).
+        const bool v = (vk_gpl() || (vk13 && (!radv || forced))) && has_fns;
 #endif
-        log("nvn/vk: dynamic raster/depth/stencil state %s (gpl=%u, vk13=%u)", v ? "on" : "off",
-            vk_gpl() ? 1u : 0u, vk13 ? 1u : 0u);
+        log("nvn/vk: dynamic raster/depth/stencil state %s (gpl=%u, vk13=%u, radv=%u%s)", v ? "on" : "off",
+            vk_gpl() ? 1u : 0u, vk13 ? 1u : 0u, radv ? 1u : 0u,
+            (!v && radv && !vk_gpl() && vk13 && has_fns) ? ", off by default on RADV: NX_GPL_DYNAMIC=1 to force" : "");
         return v;
     }();
     return on;
