@@ -721,10 +721,10 @@ void updates_init(bool config_mode) {
     if (env("SUPERWONDERS_TEST_UPDATE_BANNER") == "1") {
         std::lock_guard lk(g.lock);
         g.st = St::Available;
-        std::snprintf(g.rel.version, sizeof g.rel.version, "1.1.0");
-        std::snprintf(g.rel.zip_name, sizeof g.rel.zip_name, "SuperWonders-v1.1.0-Windows-x64.zip");
+        std::snprintf(g.rel.version, sizeof g.rel.version, "1.1.1");
+        std::snprintf(g.rel.zip_name, sizeof g.rel.zip_name, "SuperWonders-v1.1.1-Windows-x64.zip");
         g.rel.zip_size = 45ull << 20;
-        g.message = "1.1.0 is available";
+        g.message = "1.1.1 is available";
         return;
     }
     g.managed = managed_by();
