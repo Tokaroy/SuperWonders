@@ -324,11 +324,14 @@ void load_fonts() {
     nx::log("overlay: embedded Noto Sans JP glyph fallback");
 #endif
 #ifdef NX_NOTO_MENU_KR
-    bundled.DstFont = g_body;
-    io.Fonts->AddFontFromMemoryTTF((void*)kNotoMenuKR, int(sizeof kNotoMenuKR), kBodyBake, &bundled,
+    ImFontConfig kr_bundled = bundled;
+    // Noto Sans KR Regular has thinner strokes than Nunito; boost alpha weight so Korean text matches Latin readability.
+    kr_bundled.RasterizerMultiply = 1.4f;
+    kr_bundled.DstFont = g_body;
+    io.Fonts->AddFontFromMemoryTTF((void*)kNotoMenuKR, int(sizeof kNotoMenuKR), kBodyBake, &kr_bundled,
                                    localized_ranges.Data);
-    bundled.DstFont = g_title;
-    io.Fonts->AddFontFromMemoryTTF((void*)kNotoMenuKR, int(sizeof kNotoMenuKR), kTitleBake, &bundled,
+    kr_bundled.DstFont = g_title;
+    io.Fonts->AddFontFromMemoryTTF((void*)kNotoMenuKR, int(sizeof kNotoMenuKR), kTitleBake, &kr_bundled,
                                    localized_ranges.Data);
     nx::log("overlay: embedded Noto Sans KR glyph fallback");
 #endif

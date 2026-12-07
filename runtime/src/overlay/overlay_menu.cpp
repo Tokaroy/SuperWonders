@@ -153,7 +153,7 @@ constexpr const char* kPositions[13][4] = {
     {"Oben links", "Oben rechts", "Unten links", "Unten rechts"},
     {"En haut à gauche", "En haut à droite", "En bas à gauche", "En bas à droite"},
     {"Arriba izquierda", "Arriba derecha", "Abajo izquierda", "Abajo derecha"},
-    {"Sol üst", "Sağ üst", "Sol alt", "Sağ alt"},
+    {"좌측 상단", "우측 상단", "좌측 하단", "우측 하단"},
     {"左上", "右上", "左下", "右下"},
     {"أعلى اليسار", "أعلى اليمين", "أسفل اليسار", "أسفل اليمين"},
     {"Сверху слева", "Сверху справа", "Снизу слева", "Снизу справа"},
