@@ -51,6 +51,43 @@ void release_course_in_60(const char* why) {
     }
 }
 
+static const char* world_for_course(const char* cname) {
+    if (!cname || std::strncmp(cname, "Course", 6) != 0) return nullptr;
+    const int id = std::atoi(cname + 6);
+    switch (id) {
+        case 1: case 2: case 3: case 4: case 5: case 6: case 7: case 8: case 9: case 10: case 13:
+        case 150: case 200: case 250: case 300: case 304: case 316:
+        case 400: case 411: case 418: case 500: case 900: case 902:
+            return "World 1: Pipe-Rock Plateau";
+        case 12: case 14: case 15: case 16: case 17: case 18: case 19: case 56:
+        case 101: case 201: case 202: case 254: case 306: case 310: case 311: case 510:
+            return "Petal Isles";
+        case 20: case 21: case 22: case 23: case 24: case 25: case 26: case 27:
+        case 100: case 151: case 251: case 302: case 305: case 314:
+        case 401: case 402: case 403: case 450: case 520: case 903:
+            return "World 2: Fluff-Puff Peaks";
+        case 30: case 31: case 32: case 33: case 34: case 35:
+        case 308: case 404: case 405: case 406: case 407: case 452: case 530: case 531:
+            return "World 3: Shining Falls";
+        case 36: case 37: case 38: case 39: case 40: case 41: case 42: case 43: case 44:
+        case 152: case 252: case 301: case 309: case 318:
+        case 408: case 409: case 410: case 412: case 413: case 415: case 451: case 540: case 904:
+            return "World 4: Sunbaked Desert";
+        case 46: case 47: case 48: case 49: case 50: case 51: case 52:
+        case 255: case 312: case 414: case 417: case 550: case 551:
+            return "World 5: Fungi Mines";
+        case 53: case 54: case 55: case 57: case 58: case 59:
+        case 102: case 153: case 253: case 303: case 307: case 313: case 315: case 317: case 319:
+        case 416: case 453: case 560: case 561: case 562: case 563: case 905:
+            return "World 6: Deep Magma Bog";
+        case 61: case 62: case 63: case 64: case 290:
+            return "Petal Isles (Bowser's Castle)";
+        case 590: case 850: case 851: case 852: case 853: case 854: case 855: case 856: case 857: case 858: case 859:
+            return "Special World";
+        default: return nullptr;
+    }
+}
+
 void game::file_opened(const char* path) {
     static std::mutex world_mu;
     static std::string current_world = "World";
@@ -58,12 +95,14 @@ void game::file_opened(const char* path) {
     if (const char* bgm = std::strstr(path, "/Sound/Resource/Stream/BGM_World_")) {
         const char* wname = "Exploring the World Map";
         if (std::strstr(bgm, "World_01") || std::strstr(bgm, "World01")) wname = "World 1: Pipe-Rock Plateau";
-        else if (std::strstr(bgm, "World_02") || std::strstr(bgm, "World02")) wname = "World 2: Fluff-Puff Peaks";
-        else if (std::strstr(bgm, "World_03") || std::strstr(bgm, "World03")) wname = "World 3: Shining Falls";
-        else if (std::strstr(bgm, "World_04") || std::strstr(bgm, "World04")) wname = "World 4: Sunbaked Desert";
-        else if (std::strstr(bgm, "World_05") || std::strstr(bgm, "World05")) wname = "World 5: Fungi Mines";
-        else if (std::strstr(bgm, "World_06") || std::strstr(bgm, "World06")) wname = "World 6: Deep Magma Bog";
-        else if (std::strstr(bgm, "Special")) wname = "Special World";
+        else if (std::strstr(bgm, "World_02") || std::strstr(bgm, "World02")) wname = "Petal Isles";
+        else if (std::strstr(bgm, "World_03") || std::strstr(bgm, "World03")) wname = "World 2: Fluff-Puff Peaks";
+        else if (std::strstr(bgm, "World_04") || std::strstr(bgm, "World04")) wname = "World 3: Shining Falls";
+        else if (std::strstr(bgm, "World_05") || std::strstr(bgm, "World05")) wname = "World 4: Sunbaked Desert";
+        else if (std::strstr(bgm, "World_06") || std::strstr(bgm, "World06")) wname = "World 5: Fungi Mines";
+        else if (std::strstr(bgm, "World_07") || std::strstr(bgm, "World07")) wname = "World 6: Deep Magma Bog";
+        else if (std::strstr(bgm, "World_08") || std::strstr(bgm, "World08")) wname = "Petal Isles (Bowser's Castle)";
+        else if (std::strstr(bgm, "World_09") || std::strstr(bgm, "World09") || std::strstr(bgm, "Special")) wname = "Special World";
         else if (std::strstr(bgm, "Main") || std::strstr(bgm, "Petal")) wname = "Petal Isles";
         {
             std::lock_guard<std::mutex> lk(world_mu);
@@ -107,6 +146,7 @@ void game::file_opened(const char* path) {
         const char* end = std::strstr(scene, "_Course.");
         const size_t len = end ? size_t(end - scene) : std::strlen(scene);
         std::snprintf(cname, sizeof cname, "%.*s", int(std::min(len, sizeof cname - 1)), scene);
+        if (const char* mapped = world_for_course(cname)) wname = mapped;
         g_in_course_session.store(!in_house, std::memory_order_relaxed);
         g_in_house_session.store(in_house, std::memory_order_relaxed);
         g_player_died.store(false, std::memory_order_relaxed);
